@@ -2764,6 +2764,18 @@ function applyCustomerUpdates(list){
     ['kana','tel','birthday','bloodType','gender','complaint','note'].forEach(k => {
       if(u[k] !== undefined && u[k] !== '' && c[k] !== u[k]){ c[k] = u[k]; n++; }
     });
+    // 紹介者（お名前で既存のお客様と結びつける。いなければ登録する）
+    if(u.referrerName){
+      const rn = normName(u.referrerName);
+      let r = db.customers.find(x => x !== c && normName(x.name) === rn);
+      if(!r){
+        r = { id:'c_' + Date.now() + '_' + Math.random().toString(36).slice(2,6), createdAt:iso(), name:u.referrerName, kana:'', tel:'', status:'', plan:'',
+          nextVisit:'', complaint:'', note:'', followStatus:'', followDate:'' };
+        db.customers.push(r); n++;
+      }
+      if(!c.referral) c.referral = {};
+      if(c.referral.referrerId !== r.id){ c.referral.referrerId = r.id; n++; }
+    }
     (u.kartes || []).forEach(k => {
       if(!k || !k.id) return;
       if(!Array.isArray(db.kartes)) db.kartes = [];
