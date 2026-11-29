@@ -2765,8 +2765,8 @@ function applyCustomerUpdates(list){
       if(u[k] !== undefined && u[k] !== '' && c[k] !== u[k]){ c[k] = u[k]; n++; }
     });
     // 紹介者（お名前で既存のお客様と結びつける。いなければ登録する）
-    if(u.referrerName){
-      const rn = normName(u.referrerName);
+    const rn = u.referrerName ? normName(u.referrerName) : '';
+    if(rn && rn !== normName(c.name)){ // 空の名前・本人は紹介者にしない
       let r = db.customers.find(x => x !== c && normName(x.name) === rn);
       if(!r){
         r = { id:'c_' + Date.now() + '_' + Math.random().toString(36).slice(2,6), createdAt:iso(), name:u.referrerName, kana:'', tel:'', status:'', plan:'',
