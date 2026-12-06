@@ -2753,7 +2753,7 @@ function mergeLineBookings(list){
     if(exist){
       // LINE側の状態・日時だけ反映。コース・料金・来店状況など手で直した内容は保持
       if(raw.lmFriendId && !exist.lineLmFriendId){ exist.lineLmFriendId = raw.lmFriendId; updated++; }
-      const timeLocked = exist.timeSource === 'calendar';
+      const timeLocked = exist.timeSource === 'calendar' || !!exist.dateFixed; // 手で訂正した日付は上書きしない
       if(exist.lineStatus !== raw.status || (!timeLocked && (exist.date !== mt[1] || exist.start !== mt[2]))){
         exist.lineStatus = raw.status;
         if(!timeLocked){ exist.date = mt[1]; exist.start = mt[2]; exist.end = mt[3]||''; }
@@ -2905,6 +2905,8 @@ function applyBookingFixes(list){
       const c = db.customers.find(x => normName(x.name) === normName(f.customerName));
       if(c && b.customerId !== c.id){ b.customerId = c.id; n++; }
     }
+    // 来店日の訂正（LINE予約の日付と実際の来店日が違うとき）
+    if(f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date) && (b.date !== f.date || b.dateFixed !== f.date)){ b.date = f.date; b.dateFixed = f.date; b.updatedAt = new Date().toISOString(); n++; }
     if(f.mergeVisitBookingId){
       const v = findBooking(f.mergeVisitBookingId);
       if(v && v !== b && v.transactionId && !b.transactionId){
