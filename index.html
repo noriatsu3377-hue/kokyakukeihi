@@ -319,6 +319,8 @@
         </div>
         <div class="modal-body">
           <div id="pay-referral"></div>
+          <div class="field"><label><input type="checkbox" id="pay-ticket-sale"> 回数券として販売</label><label>回数</label><input type="number" id="pay-ticket-count" min="1" step="1" value="12"></div>
+          <div id="pay-ticket-info" class="text-sub"></div>
           <div class="row" style="display:flex; justify-content:space-between; font-size:24px; font-weight:bold; color:var(--primary); margin-bottom:20px;">
             <span>合計請求額</span><span id="pay-total-disp">¥0</span>
           </div>
@@ -345,7 +347,7 @@
 
           <div class="field">
             <label>支払方法</label>
-            <select id="pay-method" onchange="toggleFeeInput('pay-method', 'pay-fee-field')">
+            <select id="pay-method" onchange="toggleFeeInput('pay-method', 'pay-fee-field'); payBenefitChanged()">
               <option value="現金">現金</option>
               <option value="クレジットカード">クレジットカード</option>
               <option value="銀行振込">銀行振込</option>
@@ -550,7 +552,7 @@
           <div class="field"><label>主訴・お悩み</label><textarea id="cust-complaint"></textarea></div>
           <div class="field"><label>備考</label><textarea id="cust-note"></textarea></div>
           <div id="cust-referral" class="panel"></div>
-          <div id="cust-kartes"></div>
+          <div id="cust-tickets"></div><div id="cust-kartes"></div>
           
           <button class="btn primary" style="width:100%; padding:12px; margin-top:10px;" onclick="saveCustomer()">保存する</button>
         </div>
@@ -588,7 +590,7 @@
         <div class="modal-body">
           <input type="hidden" id="bk-visit-id">
           <div class="text-sub" id="bk-visit-request" style="margin-bottom:12px; white-space:pre-wrap;"></div>
-          <div id="bk-referral"></div>
+          <div id="bk-referral"></div><div id="bk-ticket-info" class="text-sub"></div>
           <div class="field"><label>実施コース</label><select id="bk-visit-menu" onchange="bkVisitMenuChanged()"></select></div>
           <div class="grid-cols-2">
             <div class="field"><label>料金（円）</label><input type="number" id="bk-visit-price" oninput="bkVisitCalc()"></div>
@@ -597,7 +599,7 @@
           <div class="grid-cols-2">
             <div class="field"><label>来店日</label><input type="date" id="bk-visit-date"></div>
             <div class="field"><label>支払い方法</label>
-              <select id="bk-visit-method" onchange="toggleFeeInput('bk-visit-method', 'bk-visit-fee-field')">
+              <select id="bk-visit-method" onchange="toggleFeeInput('bk-visit-method', 'bk-visit-fee-field'); bkVisitCalc()">
                 <option value="未入金">未入金（あとで入金登録）</option>
                 <option value="現金">現金</option>
                 <option value="クレジットカード">クレジットカード</option>
@@ -1481,6 +1483,7 @@ function renderBenefitSelect(prefix, cid){
 }
 function payBenefitChanged(){
   updateCartTotal();
+  if(document.getElementById('pay-method').value === '回数券消化') currentCartTotal = 0;
   document.getElementById('pay-total-disp').textContent = yen(currentCartTotal);
   document.getElementById('pay-amount').value = currentCartTotal;
   benefitNotice('pay', document.getElementById('pay-benefit').value);
@@ -1497,7 +1500,7 @@ function referralLaterVisits(c){
   if(!r.cardUsedDate && !first) return [];
   const date = first?.serviceDate || first?.date || r.cardUsedDate;
   const index = first ? db.transactions.indexOf(first) : -1;
-  return db.transactions.filter((t,i) => t.customerId === c.id && t.id !== r.cardTransactionId && !t.isCancelled && t.discountType !== 'referral' &&
+  return db.transactions.filter((t,i) => t.customerId === c.id && t.id !== r.cardTransactionId && !t.isCancelled && !t.ticketPurchase && t.discountType !== 'referral' &&
     ((t.serviceDate || t.date) > date || ((t.serviceDate || t.date) === date && index >= 0 && i > index)))
     .sort((a,b) => (a.serviceDate || a.date).localeCompare(b.serviceDate || b.date));
 }
@@ -1623,6 +1626,9 @@ function updateCartTotal() {
 
 function openPaymentModal() {
   if(cart.length === 0) { alert("カートに商品がありません"); return; }
+  document.getElementById('pay-ticket-sale').checked = false;
+  document.getElementById('pay-method').value = '現金';
+  ticketOptions('pay', document.getElementById('pos-customer').value);
   renderBenefitSelect('pay', document.getElementById('pos-customer').value);
   updateCartTotal();
   document.getElementById('pay-total-disp').textContent = yen(currentCartTotal);
@@ -1638,6 +1644,81 @@ function calcUnpaid() {
 }
 
 document.getElementById('pay-amount').addEventListener('input', calcUnpaid);
+
+/* 回数券：旧データは履歴不明の消化分を保持してから uses に移す。 */
+function ticketUsed(t){ return Array.isArray(t.uses) ? t.uses.length : Math.max(0, Number(t.usedCount)||0); }
+function ticketRemaining(t){ return t.cancelled ? 0 : Math.max(0, (Number(t.totalCount)||0) - ticketUsed(t)); }
+function availableTicket(cid){
+  return (db.tickets||[]).filter(t => t.customerId === cid && ticketRemaining(t) > 0)
+    .slice().sort((a,b) => (a.purchasedDate||'').localeCompare(b.purchasedDate||''))[0];
+}
+function ticketBadge(cid){
+  const ts = (db.tickets||[]).filter(t => t.customerId === cid);
+  const n = ts.reduce((sum,t) => sum + ticketRemaining(t), 0);
+  return ts.length ? `<span class="badge ${n <= 2 ? 'red' : 'gold'}">回数券 残り${n}回</span>` : '';
+}
+function ticketOptions(prefix, cid){
+  const method = document.getElementById(prefix === 'pay' ? 'pay-method' : 'bk-visit-method');
+  const t = availableTicket(cid), option = method.querySelector('option[value="回数券消化"]');
+  option.disabled = !t;
+  option.textContent = t ? `回数券を使う（残り${ticketRemaining(t)}回）` : '回数券（残りなし）';
+  document.getElementById(prefix + '-ticket-info').innerHTML = ticketBadge(cid);
+}
+function ticketUseError(cid, type, discount){
+  if(type || Number(discount)) return '回数券は紹介特典・ほかの割引と併用できません';
+  if(!availableTicket(cid)) return '利用できる回数券がありません（残り0回または取消済み）';
+  return '';
+}
+function consumeTicket(t, tx, visitId = ''){
+  if(!Array.isArray(t.uses)) t.uses = Array.from({length:ticketUsed(t)}, () => ({date:'', transactionId:'', bookingId:'', visitId:''}));
+  t.uses.push({date:tx.serviceDate || tx.date, transactionId:tx.id, bookingId:tx.bookingId || '', visitId});
+  t.usedCount = t.uses.length;
+  tx.note = [tx.note, `回数券消化 ${t.usedCount}/${t.totalCount}回目`].filter(Boolean).join('／');
+}
+function addTicket(id, tx, count){
+  if(!db.tickets) db.tickets = [];
+  if(db.tickets.some(t => t.id === id)) return;
+  db.tickets.push({id, customerId:tx.customerId, purchasedDate:tx.date, totalCount:count, usedCount:0,
+    expireDate:'', price:tx.totalAmount, transactionId:tx.id, uses:[], ...(tx.isCancelled ? {cancelled:true} : {})});
+}
+function reverseTicket(txId){
+  (db.tickets||[]).forEach(t => {
+    if(t.transactionId === txId) t.cancelled = true;
+    if(Array.isArray(t.uses)){ t.uses = t.uses.filter(u => u.transactionId !== txId); t.usedCount = t.uses.length; }
+  });
+}
+function renderCustomerTickets(cid){
+  document.getElementById('cust-tickets').innerHTML = '<div class="field"><label>回数券</label>' +
+    (db.tickets||[]).filter(t => t.customerId === cid).map(t => `<div class="text-sub">購入日：${hEsc(t.purchasedDate||'未設定')} ／ ${Number(t.totalCount)||0}回 ／ ${yen(Number(t.price)||0)} ／ ${t.cancelled ? '取消' : '残り' + ticketRemaining(t) + '回'}<br>使用日：${(t.uses||[]).map(u => hEsc(u.date||'日付不明')).join('、') || (ticketUsed(t) ? '旧データ・日付不明' : '未使用')}</div>`).join('') + '</div>';
+}
+function syncTicketPurchase(v, count){
+  if(!v.id || !v.customerName || !v.date || !Number.isInteger(count) || count <= 0) return 0;
+  let c = db.customers.find(c => normName(c.name) === normName(v.customerName));
+  if(!c){
+    c = {id:'c_ticket_' + v.id, name:v.customerName, createdAt:v.date, kana:'', tel:'', status:'', plan:'', nextVisit:'', complaint:'', note:''};
+    db.customers.push(c);
+  }
+  const bid = 'bk_visit_' + v.id, b = findBooking(bid);
+  const existing = (db.tickets||[]).find(t => t.id === 'tk_' + v.id);
+  let tx = db.transactions.find(t => t.id === (existing?.transactionId || b?.transactionId) || t.bookingId === bid || t.id === 't_ticket_' + v.id);
+  let changed = 0;
+  if(!tx){
+    tx = {id:'t_ticket_' + v.id, customerId:c.id, date:v.date, totalAmount:Number(v.price)||0, discount:0,
+      items:[{menuName:v.menuName || '回数券購入', price:Number(v.price)||0, quantity:1}], location:v.location||'', note:v.note||''};
+    db.transactions.push(tx); changed = 1;
+  }
+  if(!existing){ addTicket('tk_' + v.id, tx, count); changed = 1; }
+  // 購入は施術来店ではない。既存の取引・入金IDは維持する。
+  tx.ticketPurchase = true;
+  if(tx.bookingId === bid) delete tx.bookingId;
+  if(b){ db.bookings = db.bookings.filter(x => x.id !== bid); changed = 1; }
+  if(!tx.isCancelled && tx.totalAmount > 0 && v.method && v.method !== '未入金' && !db.payments.some(p => p.transactionId === tx.id && p.type !== '返金')){
+    db.payments.push({id:'p_' + tx.id, transactionId:tx.id, date:v.paidDate || tx.date, amount:tx.totalAmount, method:v.method,
+      status:['クレジットカード','電子マネー'].includes(v.method) ? '決済完了' : '入金済み', type:'入金', fee:0, accountId:v.method === '現金' ? 'acc_cash' : 'acc_bank1'});
+    changed = 1;
+  }
+  return changed;
+}
 
 function processTransaction() {
   const date = document.getElementById('pay-date').value;
@@ -1655,16 +1736,26 @@ function processTransaction() {
   const error = benefitError(customer, discountType, date, discount);
   if(error){ alert(error); return; }
   if(!cart.length){ alert('カートに商品がありません'); return; }
+  const useTicket = method === '回数券消化';
+  const saleTicket = document.getElementById('pay-ticket-sale').checked;
+  const count = Number(document.getElementById('pay-ticket-count').value);
+  if(saleTicket && (!customer || !Number.isInteger(count) || count <= 0 || useTicket)){ alert('回数券販売は顧客と正の整数の回数を指定し、消化以外の支払方法を選んでください'); return; }
+  const ticketError = useTicket ? ticketUseError(customerId, discountType, discount) : '';
+  if(ticketError){ alert(ticketError); return; }
   updateCartTotal();
+  if(useTicket) currentCartTotal = 0;
   const tid = 't_' + Date.now();
   const tx = {
     id: tid, date, serviceDate: date, customerId, totalAmount: currentCartTotal, discount, discountType,
-    items: cart.map(c => ({ menuName: c.name, price: c.price, quantity: c.qty })),
+    items: cart.map(c => ({ menuName: c.name, price: useTicket ? 0 : c.price, quantity: c.qty })),
     location, note
   };
   db.transactions.push(tx);
 
-  if(paidAmount > 0) {
+  if(useTicket) consumeTicket(availableTicket(customerId), tx);
+  if(saleTicket){ tx.ticketPurchase = true; addTicket('tk_' + tid, tx, count); }
+
+  if(!useTicket && paidAmount > 0) {
     const feeRate = Number(document.getElementById('pay-fee-rate').value) || 0;
     const estimatedFee = (method === 'クレジットカード' || method === '電子マネー') ? Math.floor(paidAmount * (feeRate / 100)) : 0;
     db.payments.push({
@@ -1812,7 +1903,7 @@ function renderCustomerList() {
   }
   tbody.innerHTML = list.map(c => `
     <tr onclick="editCustomer('${c.id}')">
-      <td style="font-weight:bold;">${c.name}</td>
+      <td style="font-weight:bold;">${hEsc(c.name)} ${ticketBadge(c.id)}</td>
       <td class="text-sub">${c.kana}</td>
       <td>${c.tel || '–'}</td>
       <td>${c.status ? `<span class="badge gray">${c.status}</span>` : '–'}</td>
@@ -1845,6 +1936,7 @@ function openCustomerModal() {
     document.getElementById('cust-'+id).value = '';
   });
   document.getElementById('cust-kartes').innerHTML = '';
+  document.getElementById('cust-tickets').innerHTML = '';
   renderCustomerReferral(null);
   openModal('customer-modal');
 }
@@ -1862,6 +1954,7 @@ function editCustomer(id) {
   document.getElementById('cust-nextvisit').value = c.nextVisit;
   document.getElementById('cust-complaint').value = c.complaint;
   document.getElementById('cust-note').value = c.note;
+  renderCustomerTickets(c.id);
   renderCustomerKartes(c.id);
   renderCustomerReferral(c);
   openModal('customer-modal');
@@ -2022,6 +2115,7 @@ function processRefund() {
   if(t.isCancelled) return;
   t.isCancelled = true;
   cancelReferral(t);
+  reverseTicket(txId);
   
   const pays = db.payments.filter(p => p.transactionId === txId && p.type !== '返金');
   const paidTotal = pays.reduce((s,p)=>s+p.amount, 0);
@@ -3051,6 +3145,7 @@ function openBookingVisit(id){
   document.getElementById('bk-visit-date').value = b.date || iso();
   document.getElementById('bk-visit-method').value = '未入金';
   document.getElementById('bk-visit-location').value = '';
+  ticketOptions('bk', b.customerId);
   renderBenefitSelect('bk', b.customerId);
   bkVisitCalc();
   openModal('bk-visit-modal');
@@ -3063,7 +3158,7 @@ function bkVisitMenuChanged(){
 function bkVisitCalc(){
   const type = document.getElementById('bk-benefit')?.value || '';
   benefitNotice('bk', type);
-  const t = benefitTotal(Number(document.getElementById('bk-visit-price').value)||0, Number(document.getElementById('bk-visit-discount').value)||0, type);
+  const t = document.getElementById('bk-visit-method').value === '回数券消化' ? 0 : benefitTotal(Number(document.getElementById('bk-visit-price').value)||0, Number(document.getElementById('bk-visit-discount').value)||0, type);
   document.getElementById('bk-visit-total').textContent = yen(t);
   return t;
 }
@@ -3084,13 +3179,18 @@ function saveBookingVisit(){
   saveDb();
   closeModal('bk-visit-modal');
   renderBookings();
-  alert(method === '未入金' ? '売上を登録しました（未入金）。入金は取引履歴から登録できます。' : '売上と入金を登録しました。');
+  alert(method === '回数券消化' ? '回数券を1回消化し、来店を登録しました。' : method === '未入金' ? '売上を登録しました（未入金）。入金は取引履歴から登録できます。' : '売上と入金を登録しました。');
 }
 
-function recordVisit(b, m, price, discount, method, date, location, note, discountType = ''){
+function recordVisit(b, m, price, discount, method, date, location, note, discountType = '', visitId = ''){
+  if(visitId && ((db.tickets||[]).some(t => (t.uses||[]).some(u => u.visitId === visitId)) || db.transactions.some(t => t.ticketVisitId === visitId))) return null;
   if(b.transactionId || db.transactions.some(t => t.bookingId === b.id)) return null;
   if(benefitError(db.customers.find(c => c.id === b.customerId), discountType, date, Number(discount)||0)) return null;
-  const total = benefitTotal(Number(price)||0, Number(discount)||0, discountType);
+  const useTicket = method === '回数券消化';
+  const error = useTicket ? ticketUseError(b.customerId, discountType, discount) : '';
+  if(error){ alert(error); return null; }
+  if(useTicket) price = 0;
+  const total = useTicket ? 0 : benefitTotal(Number(price)||0, Number(discount)||0, discountType);
   const tid = 't_' + Date.now() + '_' + Math.random().toString(36).slice(2,6);
   const srcNote = { 'LINE':'公式LINE予約', 'Googleカレンダー':'Googleカレンダー予約' }[b.source] || '予約';
   db.transactions.push({
@@ -3110,6 +3210,7 @@ function recordVisit(b, m, price, discount, method, date, location, note, discou
   const c = db.customers.find(x => x.id === b.customerId);
   if(c && c.nextVisit === b.date) c.nextVisit = '';
   const tx = db.transactions.find(t => t.id === tid);
+  if(useTicket){ consumeTicket(availableTicket(b.customerId), tx, visitId); if(visitId) tx.ticketVisitId = visitId; }
   finalizeBenefit(tx);
   refreshNextVisits();
   return tx;
@@ -3118,7 +3219,15 @@ function recordVisit(b, m, price, discount, method, date, location, note, discou
 /* ---- 当日の連絡（メニュー・支払い方法）を同期データから反映。登録済みの予約は二度登録しない ---- */
 function applyVisitInstructions(list){
   let n = 0;
+  // 購入日前の消化連絡も取りこぼさないよう、配信順に関係なく購入を先に反映する。
+  const purchaseCount = v => v.ticketCount;
   (list||[]).forEach(v => {
+    const count = purchaseCount(v);
+    if(count !== undefined) n += syncTicketPurchase(v, count);
+  });
+  (list||[]).forEach(v => {
+    if(purchaseCount(v) !== undefined) return;
+    if(v.useTicket && v.id && (db.transactions.some(t => t.ticketVisitId === v.id) || (db.tickets||[]).some(t => (t.uses||[]).some(u => u.visitId === v.id)))) return;
     let b = v.bookingId ? findBooking(v.bookingId) : null;
     // 予約が登録されていない来店：連絡のIDで予約を1件だけ作ってから売上登録（二重登録しない）
     if(!b && v.id) b = db.bookings.find(x => (x.visitIds||[]).includes(v.id)) || null;
@@ -3127,6 +3236,7 @@ function applyVisitInstructions(list){
       if(!b){
         const nn = normName(v.customerName);
         let c = db.customers.find(x => normName(x.name) === nn);
+        if(v.useTicket){ const error = ticketUseError(c?.id, v.discountType || '', v.discount); if(error){ alert(error); return; } }
         if(benefitError(c, v.discountType || '', v.date, Number(v.discount)||0)) return;
         if(!c){
           c = { id:'c_' + Date.now() + '_' + Math.random().toString(36).slice(2,6), createdAt:v.date, name:v.customerName, kana:'', tel:'', status:'', plan:'',
@@ -3156,11 +3266,11 @@ function applyVisitInstructions(list){
     }
     // メニュー表にない名前（例：「セッション」）は、その名前のまま売上の明細に記録する
     const m = findMenuById(v.menuId) || (db.settings.menus||[]).find(x => x.name === v.menuName && (!v.menuTime || x.time === v.menuTime))
-      || (v.menuName && v.price ? { id:'', name:v.menuName, time:v.menuTime || '' } : null);
+      || (v.menuName && (v.price || v.useTicket) ? { id:'', name:v.menuName, time:v.menuTime || '' } : null);
     if(!m) return;
     const type = v.discountType || '';
     if(benefitError(db.customers.find(c => c.id === b.customerId), type, v.date || b.date, Number(v.discount)||0)) return;
-    if(recordVisit(b, m, v.price ?? m.price, v.discount || 0, v.method || '未入金', v.date || b.date, v.location || '', v.note || '', type)) n++;
+    if(recordVisit(b, m, v.price ?? m.price, v.discount || 0, v.useTicket ? '回数券消化' : (v.method || '未入金'), v.date || b.date, v.location || '', v.note || '', type, v.id || '')) n++;
   });
   return n;
 }
