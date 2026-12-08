@@ -2927,7 +2927,13 @@ function applyExpenseImports(list){
   if(!Array.isArray(db.expenses)) db.expenses = [];
   (list||[]).forEach(e => {
     if(!e || !e.id || !e.date || !(Number(e.amount) > 0)) return;
-    if(db.expenses.some(x => x.id === e.id)) return;
+    const ex = db.expenses.find(x => x.id === e.id);
+    if(ex){
+      // 延長などで取り込み元の金額・内容が変わったときは更新する（同じなら何もしない）
+      const amt = Number(e.amount);
+      if(ex.amount !== amt || (e.note && ex.note !== e.note)){ ex.amount = amt; if(e.note) ex.note = e.note; n++; }
+      return;
+    }
     db.expenses.push({ id:e.id, date:e.date, status:'支払済み', paidDate:e.paidDate || e.date, category:e.category || '会場費',
       amount:Number(e.amount), payee:e.payee || '', method:e.method || 'クレジットカード', accountId:e.accountId || 'acc_bank1',
       note:e.note || '', source:e.source || '' });
