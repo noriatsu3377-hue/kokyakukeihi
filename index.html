@@ -2892,7 +2892,7 @@ function applyCustomerUpdates(list){
         const isEmpty = cur === undefined || cur === null || cur === '';
         const untouched = (f in syn)
           ? cur === syn[f] // 前回チャットで入れた値のまま（画面で消した・直した項目は上書きしない）
-          : (isEmpty || (typeof cur === 'string' && /^ひな形（来店日・メニューのみ。内容はあとで追記）。メニュー：[^\n]*$/.test(cur))); // 手を加えていないひな形だけ
+          : (isEmpty || (typeof cur === 'string' && /^ひな形（来店日・メニューのみ。内容はあとで追記）。メニュー：[^。\n]*$/.test(cur))); // 手を加えていないひな形だけ
         if(!untouched) return;
         ex[f] = nv; mark(f, nv); n++;
       });
