@@ -2887,10 +2887,12 @@ function applyCustomerUpdates(list){
         if(f === 'id' || f === '_synced') return;
         const nv = k[f];
         if(nv === undefined || nv === null || nv === '') return; // 空欄で消さない
-        if(ex[f] === nv){ if(syn[f] !== nv) mark(f, nv); return; }
+        if(ex[f] === nv){ if(!(f in syn)) mark(f, nv); return; } // 画面で直した値と偶然一致しても保護は外さない
         const cur = ex[f];
-        const untouched = cur === undefined || cur === null || cur === '' ||
-          (f in syn ? cur === syn[f] : (typeof cur === 'string' && cur.indexOf('ひな形') >= 0));
+        const isEmpty = cur === undefined || cur === null || cur === '';
+        const untouched = (f in syn)
+          ? cur === syn[f] // 前回チャットで入れた値のまま（画面で消した・直した項目は上書きしない）
+          : (isEmpty || (typeof cur === 'string' && /^ひな形（来店日・メニューのみ。内容はあとで追記）。メニュー：[^\n]*$/.test(cur))); // 手を加えていないひな形だけ
         if(!untouched) return;
         ex[f] = nv; mark(f, nv); n++;
       });
