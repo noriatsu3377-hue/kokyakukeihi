@@ -2876,15 +2876,15 @@ function applyCustomerUpdates(list){
       const ex = db.kartes.find(x => x.id === k.id);
       if(!ex){
         const syn = {};
-        Object.keys(k).forEach(f => { if(f !== 'id' && f !== '_synced' && k[f] !== undefined && k[f] !== null && k[f] !== '') syn[f] = k[f]; });
-        db.kartes.push({ ...k, customerId:c.id, _synced:syn }); n++; return;
+        Object.keys(k).forEach(f => { if(f !== 'id' && f !== '_synced' && f !== '_prev' && k[f] !== undefined && k[f] !== null && k[f] !== '') syn[f] = k[f]; });
+        const nk = { ...k, customerId:c.id, _synced:syn }; delete nk._prev; db.kartes.push(nk); n++; return;
       }
       // 同じカルテへの追記・訂正（内容が変わった項目だけ）
       // 画面で手直しした内容は上書きしない：空欄・ひな形・前回チャットから入れた値のままの項目だけ更新
       const syn = ex._synced || {};
       const mark = (f, v) => { if(!ex._synced) ex._synced = syn; syn[f] = v; };
       Object.keys(k).forEach(f => {
-        if(f === 'id' || f === '_synced') return;
+        if(f === 'id' || f === '_synced' || f === '_prev') return;
         const nv = k[f];
         if(nv === undefined || nv === null || nv === '') return; // 空欄で消さない
         if(ex[f] === nv){ if(!(f in syn)) mark(f, nv); return; } // 画面で直した値と偶然一致しても保護は外さない
@@ -2892,7 +2892,7 @@ function applyCustomerUpdates(list){
         const isEmpty = cur === undefined || cur === null || cur === '';
         const untouched = (f in syn)
           ? cur === syn[f] // 前回チャットで入れた値のまま（画面で消した・直した項目は上書きしない）
-          : (isEmpty || (typeof cur === 'string' && /^ひな形（来店日・メニューのみ。内容はあとで追記）。メニュー：[^。\n]*$/.test(cur))); // 手を加えていないひな形だけ
+          : (isEmpty || (k._prev && k._prev[f] === cur)); // 元のひな形と完全一致する時だけ（元値が不明なら更新しない）
         if(!untouched) return;
         ex[f] = nv; mark(f, nv); n++;
       });
