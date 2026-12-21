@@ -2874,9 +2874,26 @@ function applyCustomerUpdates(list){
       if(!k || !k.id) return;
       if(!Array.isArray(db.kartes)) db.kartes = [];
       const ex = db.kartes.find(x => x.id === k.id);
-      if(!ex){ db.kartes.push({ ...k, customerId:c.id }); n++; return; }
+      if(!ex){
+        const syn = {};
+        Object.keys(k).forEach(f => { if(f !== 'id' && f !== '_synced' && k[f] !== undefined && k[f] !== null && k[f] !== '') syn[f] = k[f]; });
+        db.kartes.push({ ...k, customerId:c.id, _synced:syn }); n++; return;
+      }
       // 同じカルテへの追記・訂正（内容が変わった項目だけ）
-      Object.keys(k).forEach(f => { if(f !== 'id' && k[f] !== undefined && ex[f] !== k[f]){ ex[f] = k[f]; n++; } });
+      // 画面で手直しした内容は上書きしない：空欄・ひな形・前回チャットから入れた値のままの項目だけ更新
+      const syn = ex._synced || {};
+      const mark = (f, v) => { if(!ex._synced) ex._synced = syn; syn[f] = v; };
+      Object.keys(k).forEach(f => {
+        if(f === 'id' || f === '_synced') return;
+        const nv = k[f];
+        if(nv === undefined || nv === null || nv === '') return; // 空欄で消さない
+        if(ex[f] === nv){ if(syn[f] !== nv) mark(f, nv); return; }
+        const cur = ex[f];
+        const untouched = cur === undefined || cur === null || cur === '' ||
+          (f in syn ? cur === syn[f] : (typeof cur === 'string' && cur.indexOf('ひな形') >= 0));
+        if(!untouched) return;
+        ex[f] = nv; mark(f, nv); n++;
+      });
     });
   });
   return n;
