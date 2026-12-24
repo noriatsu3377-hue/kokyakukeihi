@@ -2725,9 +2725,15 @@ function findCustomerForRaw(raw){
   const nm = normName(parseLineName(raw).name);
   return db.customers.find(c => normName(c.name) === nm) || null;
 }
+/* LINEの回答から自動で入れた値を記録（手入力と区別し、チャットからの訂正を反映できるようにする） */
+function markLineFilled(c, k, v){
+  if(!['kana','tel','birthday','gender'].includes(k)) return;
+  if(!c._synced) c._synced = {};
+  if(!(k in c._synced)) c._synced[k] = v;
+}
 function fillCustomerBlanks(c, raw){
   const p = parseLineName(raw);
-  const fill = (k,v) => { if(v && !c[k]) c[k] = v; };
+  const fill = (k,v) => { if(v && !c[k]){ c[k] = v; markLineFilled(c, k, v); } };
   fill('kana', p.kana); fill('tel', lineAns(raw,'電話')); fill('email', lineAns(raw,'メール'));
   fill('birthday', lineAns(raw,'生年月日')); fill('gender', lineAns(raw,'性別'));
   fill('lineFriendId', raw.friendId); fill('lineName', raw.userName);
@@ -2740,6 +2746,7 @@ function createCustomerFromRaw(raw){
     name:p.name, kana:p.kana, tel:'', status:'', plan:'', nextVisit:'', complaint:'', note:'',
     followStatus:'', followDate:'', source:'LINE予約'
   };
+  if(p.kana) markLineFilled(c, 'kana', p.kana);
   db.customers.push(c);
   return c;
 }
@@ -2854,11 +2861,26 @@ function applyCustomerUpdates(list){
         nextVisit:'', complaint:'', note:'', followStatus:'', followDate:'' };
       db.customers.push(c); n++;
     }
-    // 連絡で受け取った項目だけを更新（同じ内容なら何もしない）
+    // 連絡で受け取った項目だけを更新。画面で手直しした内容は上書きしない：空欄・前回チャットから入れた値のままの項目だけ
+    // _synced = 項目ごとの「前回チャットから入れた値」。記録が無い既存データは、値があれば手入力とみなして残す
+    const cs = c._synced || {};
+    const markC = (f, v) => { c._synced = cs; cs[f] = v; };
     ['kana','tel','birthday','bloodType','gender','complaint','note'].forEach(k => {
-      if(u[k] !== undefined && u[k] !== '' && c[k] !== u[k]){ c[k] = u[k]; n++; }
+      const nv = u[k], cur = c[k];
+      if(nv === undefined || nv === null || nv === '') return; // 空欄で消さない
+      if(cur === nv){
+        // 追記（noteAdd）済みのメモは記録しない（記録すると次の訂正で追記ごと置き換わる）
+        if(!(k in cs) && !(k === 'note' && c.noteAdded)) markC(k, nv);
+        return;
+      }
+      const isEmpty = cur === undefined || cur === null || cur === '';
+      const canUpdate = isEmpty
+        ? cs[k] !== nv // 画面で消した項目に同じ内容を入れ直さない（新しい内容なら入れる）
+        : (k in cs) && cur === cs[k];
+      if(!canUpdate) return;
+      c[k] = nv; markC(k, nv); n++;
     });
-    // メモへの追記：今あるメモは消さずに1回だけ足す
+    // メモへの追記：今あるメモは消さずに1回だけ足す（_synced は変えない → 追記後のメモは手直しと同じ扱いで残る）
     if(u.noteAdd && c.noteAdded !== u.noteAdd){
       if(!String(c.note||'').includes(u.noteAdd)) c.note = (c.note ? c.note + '\n' : '') + u.noteAdd;
       c.noteAdded = u.noteAdd; n++;
@@ -2914,7 +2936,12 @@ function applyCustomerMerges(list){
     const to = db.customers.find(x => normName(x.name) === normName(m.to));
     if(!from || !to || from === to) return;
     ['bookings','transactions','kartes','tasks','tickets'].forEach(col => (db[col]||[]).forEach(r => { if(r.customerId === from.id) r.customerId = to.id; }));
-    Object.keys(from).forEach(k => { if(k !== 'id' && k !== 'name' && from[k] && !to[k]) to[k] = from[k]; });
+    Object.keys(from).forEach(k => {
+      if(k === 'id' || k === 'name' || k === '_synced' || !from[k] || to[k]) return;
+      to[k] = from[k];
+      // 同期の記録は、値を移した項目の分だけ移す（残した手入力の値を「チャットから入れた値」と誤認しない）
+      if(from._synced && k in from._synced) to._synced = { ...(to._synced || {}), [k]: from._synced[k] };
+    });
     db.customers = db.customers.filter(x => x !== from);
     n++;
   });
