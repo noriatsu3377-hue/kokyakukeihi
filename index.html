@@ -2858,6 +2858,11 @@ function applyCustomerUpdates(list){
     ['kana','tel','birthday','bloodType','gender','complaint','note'].forEach(k => {
       if(u[k] !== undefined && u[k] !== '' && c[k] !== u[k]){ c[k] = u[k]; n++; }
     });
+    // メモへの追記：今あるメモは消さずに1回だけ足す
+    if(u.noteAdd && c.noteAdded !== u.noteAdd){
+      if(!String(c.note||'').includes(u.noteAdd)) c.note = (c.note ? c.note + '\n' : '') + u.noteAdd;
+      c.noteAdded = u.noteAdd; n++;
+    }
     // 紹介者（お名前で既存のお客様と結びつける。いなければ登録する）
     const rn = u.referrerName ? normName(u.referrerName) : '';
     if(rn && rn !== normName(c.name)){ // 空の名前・本人は紹介者にしない
@@ -2977,6 +2982,12 @@ function applyExpenseImports(list){
 }
 /* 同期データ（LINE予約・カレンダー・当日の連絡）をまとめて反映 */
 function applySyncPayload(data){
+  // お名前の訂正を最初に行う：前の名前で登録済みなら、同じお客様のまま名前だけ直す（あとの処理で別のお客様を作らない）
+  (data.customerUpdates || []).forEach(u => {
+    if(!u || !u.name || !u.prevName || db.customers.some(x => normName(x.name) === normName(u.name))) return;
+    const c = db.customers.find(x => normName(x.name) === normName(u.prevName));
+    if(c) c.name = u.name;
+  });
   const r = mergeLineBookings(data.bookings || []);
   const c = mergeCalendarBookings(data.calendar || [], data.calendarWindow);
   const v = applyVisitInstructions(data.visits || []);
